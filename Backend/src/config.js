@@ -1,3 +1,5 @@
+// Central place for every tunable knob, so deployment targets only need env vars.
+
 const int = (value, fallback) => {
     const parsed = Number.parseInt(value ?? '', 10);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
@@ -8,6 +10,17 @@ const bool = (value, fallback) => {
     return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
 };
 
+const proxyHops = (value) => {
+    if (value === undefined) return 1;
+    if (!['0', '1', '2', '3', '4', '5'].includes(value)) {
+        // Invalid startup configuration is fatal. Keep stderr to one fixed line,
+        // without echoing environment input or exposing an uncaught-error stack.
+        console.error('TRUST_PROXY_HOPS must be an integer from 0 to 5 (unset defaults to 1).');
+        process.exit(1);
+    }
+    return Number(value);
+};
+
 const list = (value, fallback) =>
     value
         ? value
@@ -16,17 +29,27 @@ const list = (value, fallback) =>
               .filter(Boolean)
         : fallback;
 
-export const NODE_ENV = process.env.NODE_ENV || 'development';
+export const NODE_ENV = process.env.NODE_ENV;
 export const IS_PRODUCTION = NODE_ENV === 'production';
+export const IS_TEST = NODE_ENV === 'test';
+// Only explicit local environments may enable development conveniences.
+export const IS_DEV_OR_TEST = NODE_ENV === 'development' || IS_TEST;
 
 export const PORT = int(process.env.PORT, 3000);
+export const TRUST_PROXY_HOPS = proxyHops(process.env.TRUST_PROXY_HOPS);
+export const CLOUDFLARE_IP_RANGES = process.env.CLOUDFLARE_IP_RANGES;
+export const RATE_LIMIT_PROXY_DIAGNOSTICS = bool(process.env.RATE_LIMIT_PROXY_DIAGNOSTICS, false);
 
 // Origins allowed to call the API from a browser. Requests without an `Origin`
 // header (curl, server-to-server, health checks) are always allowed.
+// Loopback dev servers require an explicit dev/test environment; set ALLOWED_ORIGINS
+// explicitly when a deployment needs a different list.
+const DEV_ORIGINS = IS_DEV_OR_TEST
+    ? ['http://localhost:5173', 'http://localhost:4173', 'http://127.0.0.1:5173']
+    : [];
+
 export const ALLOWED_ORIGINS = list(process.env.ALLOWED_ORIGINS, [
-    'http://localhost:5173',
-    'http://localhost:4173',
-    'http://127.0.0.1:5173',
+    ...DEV_ORIGINS,
     'https://react-node-url-mdata-fetch-dotanv.netlify.app',
 ]);
 
@@ -52,13 +75,16 @@ export const RATE_LIMIT_WINDOW_MS = int(
     60_000
 );
 export const RATE_LIMIT_MAX = int(process.env.RATE_LIMIT_MAX, 30);
+// Shared by clients using one matched Cloudflare edge; keep it coarser by default.
+export const RATE_LIMIT_EDGE_MAX = int(process.env.RATE_LIMIT_EDGE_MAX, 100);
 
-// Escape hatch used by the test suite so it can point at a loopback fixture
-// server. Never enable this in production: it re-opens the SSRF door.
-export const ALLOW_PRIVATE_ADDRESSES = bool(
-    process.env.ALLOW_PRIVATE_ADDRESSES,
-    false
-);
+// Local-dev hatch for the in-process fixture. It permits loopback, RFC1918,
+// carrier-grade NAT, and non-standard ports. Requires an explicit development
+// or test NODE_ENV; unset and unknown values fail closed. Link-local, metadata,
+// multicast, and other always-blocked ranges stay closed either way.
+export const ALLOW_PRIVATE_ADDRESSES =
+    IS_DEV_OR_TEST &&
+    bool(process.env.ALLOW_PRIVATE_ADDRESSES, false);
 
 export const USER_AGENT =
     process.env.USER_AGENT ||

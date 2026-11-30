@@ -1,23 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import DOMPurify from 'dompurify';
 import { toast } from 'react-toastify';
 
 import { fetchMetadata, isRequestCancelled } from '../lib/api.js';
-
-/** Strips any markup the remote page smuggled into its own metadata. */
-const sanitizeText = (value) =>
-    typeof value === 'string'
-        ? DOMPurify.sanitize(value, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] })
-        : value;
-
-const sanitizeResult = (result) => ({
-    ...result,
-    title: sanitizeText(result.title),
-    description: sanitizeText(result.description),
-    siteName: sanitizeText(result.siteName),
-    author: sanitizeText(result.author),
-    imageAlt: sanitizeText(result.imageAlt),
-});
 
 export function useMetadataFetch(backend) {
     const [results, setResults] = useState([]);
@@ -60,7 +44,7 @@ export function useMetadataFetch(backend) {
 
                 backend.reportReachable();
 
-                setResults(payload.results.map(sanitizeResult));
+                setResults(payload.results);
                 setSummary(payload.summary ?? null);
 
                 const { succeeded = 0, failed = 0 } = payload.summary ?? {};

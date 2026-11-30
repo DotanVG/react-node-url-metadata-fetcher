@@ -7,13 +7,16 @@ import helmet from 'helmet';
 import {
     ALLOWED_ORIGIN_PATTERNS,
     ALLOWED_ORIGINS,
-    IS_PRODUCTION,
+    IS_DEV_OR_TEST,
     MAX_URLS_PER_REQUEST,
+    RATE_LIMIT_EDGE_MAX,
     RATE_LIMIT_MAX,
     RATE_LIMIT_WINDOW_MS,
+    TRUST_PROXY_HOPS,
 } from './config.js';
 import { ERROR_CODES } from './errors.js';
 import { fetchMetadataForUrls } from './metadataService.js';
+import { cloudflareEdgeKey, rateLimitKey } from './rateLimitKey.js';
 
 const STARTED_AT = Date.now();
 
@@ -25,9 +28,9 @@ function isAllowedOrigin(origin) {
 export function createApp() {
     const app = express();
 
-    // Render/Netlify sit behind a proxy; trust it so rate limiting keys on the
-    // real client IP instead of the load balancer's.
-    app.set('trust proxy', 1);
+    // Keep the historical default until the deployed proxy chain is measured.
+    // See README: only trust the verified number of hops, never all XFF entries.
+    app.set('trust proxy', TRUST_PROXY_HOPS);
     app.disable('x-powered-by');
 
     app.use(
@@ -92,13 +95,13 @@ export function createApp() {
         });
     });
 
-    const limiter = rateLimit({
+    const limiterOptions = {
         windowMs: RATE_LIMIT_WINDOW_MS,
-        limit: RATE_LIMIT_MAX,
         standardHeaders: 'draft-7',
         legacyHeaders: false,
         handler: (req, res) => {
             const retryAfter = Math.ceil(RATE_LIMIT_WINDOW_MS / 1000);
+            res.set('Retry-After', String(retryAfter));
             res.status(429).json({
                 error: {
                     code: 'RATE_LIMITED',
@@ -107,12 +110,30 @@ export function createApp() {
                 },
             });
         },
+    };
+    const edgeLimiter = rateLimit({
+        ...limiterOptions,
+        // Keep the per-client quota in standard headers, even on an edge 429.
+        standardHeaders: false,
+        limit: RATE_LIMIT_EDGE_MAX,
+        skip: (req) => cloudflareEdgeKey(req) === undefined,
+        keyGenerator: cloudflareEdgeKey,
+        requestPropertyName: 'edgeRateLimit',
+    });
+    const limiter = rateLimit({
+        ...limiterOptions,
+        limit: RATE_LIMIT_MAX,
+        // Verified Cloudflare boundary + valid CF header, else Express req.ip.
+        // Both key generators apply IPv6 /56 grouping.
+        keyGenerator: rateLimitKey,
     });
 
-    app.post('/fetch-metadata', limiter, validateUrls, async (req, res, next) => {
+    // Express 5 forwards rejected async handlers to errorHandler.
+    // Client first: rejected requests must not consume other clients' edge quota.
+    // `close` also fires after a normal response, so only abort when the
+    // client left before we finished writing.
+    app.post('/fetch-metadata', limiter, edgeLimiter, validateUrls, async (req, res, next) => {
         const controller = new AbortController();
-        // `close` also fires after a normal response, so only abort when the
-        // client left before we finished writing.
         const onClose = () => {
             if (!res.writableEnded) controller.abort();
         };
@@ -212,8 +233,10 @@ function badRequest(res, message) {
     });
 }
 
-// The unused `next` is required: Express identifies error handlers by arity.
-function errorHandler(err, req, res, next) { // eslint-disable-line no-unused-vars
+// Express identifies error handlers by their four-argument signature.
+function errorHandler(err, req, res, next) {
+    if (res.headersSent) return next(err);
+
     if (err?.name === 'CorsError') {
         return res.status(403).json({
             error: { code: err.code, message: err.message },
@@ -243,9 +266,9 @@ function errorHandler(err, req, res, next) { // eslint-disable-line no-unused-va
     return res.status(500).json({
         error: {
             code: 'INTERNAL_ERROR',
-            message: IS_PRODUCTION
-                ? 'Something went wrong on our side. Please try again.'
-                : err?.message || 'Unknown error',
+            message: IS_DEV_OR_TEST
+                ? err?.message || 'Unknown error'
+                : 'Something went wrong on our side. Please try again.',
         },
     });
 }
