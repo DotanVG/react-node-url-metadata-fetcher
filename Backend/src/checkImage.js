@@ -51,19 +51,22 @@ export async function checkImage(imageUrl, { signal } = {}) {
                 result.bytes ??= total;
                 break;
             }
-            chunks.push(value);
             total += value.byteLength;
-
-            if (result.width === null && total - value.byteLength < SNIFF_BYTES) {
-                Object.assign(result, imageSize(Buffer.concat(chunks)));
+            // Keep only the header window. One concat after the read, not per chunk.
+            if (total - value.byteLength < SNIFF_BYTES) {
+                const room = SNIFF_BYTES - (total - value.byteLength);
+                chunks.push(room >= value.byteLength ? value : value.subarray(0, room));
             }
-            const sniffed = result.width !== null || total > SNIFF_BYTES;
-            if (sniffed && (result.bytes !== null || total > HEAVY_IMAGE_BYTES)) break;
+            if (total >= SNIFF_BYTES && (result.bytes !== null || total > HEAVY_IMAGE_BYTES)) break;
         }
     } catch {
         // Timed out or the socket dropped mid-body; report what we have.
     }
     await reader.cancel().catch(() => {});
+
+    if (chunks.length > 0) {
+        Object.assign(result, imageSize(Buffer.concat(chunks)));
+    }
 
     if (result.bytes === null && total > HEAVY_IMAGE_BYTES) result.bytes = total;
     return result;

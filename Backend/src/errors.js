@@ -1,7 +1,12 @@
+/**
+ * Every failure the API can report about a single URL, with a message written
+ * for the person staring at the UI rather than for a log file.
+ */
 export const ERROR_CODES = {
     INVALID_URL: 'INVALID_URL',
     UNSUPPORTED_PROTOCOL: 'UNSUPPORTED_PROTOCOL',
     BLOCKED_HOST: 'BLOCKED_HOST',
+    BLOCKED_PORT: 'BLOCKED_PORT',
     DNS_ERROR: 'DNS_ERROR',
     CONNECTION_REFUSED: 'CONNECTION_REFUSED',
     TIMEOUT: 'TIMEOUT',
@@ -26,8 +31,22 @@ export class MetadataError extends Error {
     }
 }
 
-export function toMetadataError(error, url) {
+/**
+ * Turns a thrown value from `fetch` (or our own guards) into a MetadataError
+ * whose message a user can act on.
+ */
+function findMetadataError(error, depth = 0) {
+    if (!error || depth > 6) return null;
     if (error instanceof MetadataError) return error;
+    // undici wraps the lookup failure; the name/code still identify it when
+    // the class identity does not survive the wrap.
+    if (error.name === 'MetadataError' && typeof error.code === 'string') return error;
+    return findMetadataError(error.cause, depth + 1);
+}
+
+export function toMetadataError(error, url) {
+    const nested = findMetadataError(error);
+    if (nested) return nested;
 
     const cause = error?.cause ?? {};
     const systemCode = cause.code || error?.code;
@@ -87,6 +106,9 @@ function safeHostname(url) {
     }
 }
 
+/**
+ * Human-readable explanation for an unhappy HTTP status.
+ */
 export function describeHttpStatus(status, statusText) {
     const explanations = {
         401: 'The page requires a login, so its metadata is not public.',
