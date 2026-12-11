@@ -7,15 +7,19 @@
  */
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const API_ORIGIN = 'https://react-node-url-metadata-fetcher.onrender.com';
+// /usr/bin/google-chrome is a shell wrapper. It redirects stderr through
+// `exec 2> >(exec cat >&2)`, and that pipe can fill and stall Chrome before
+// DevToolsActivePort exists. Launch the real binary when it is installed.
 const CHROME_CANDIDATES = [
     process.env.CHROME_PATH,
+    '/opt/google/chrome/chrome',
     '/usr/bin/google-chrome',
     '/usr/bin/google-chrome-stable',
     '/usr/bin/chromium',
@@ -210,7 +214,23 @@ async function connectPage(port) {
     return new Cdp(ws);
 }
 
-async function waitForDevtoolsPort(profile) {
+async function chromeStartupError(stderrPath, message) {
+    let stderr = '';
+    try {
+        stderr = await readFile(stderrPath, 'utf8');
+    } catch {
+        // Chrome produced no log.
+    }
+    const tail = stderr
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line && !line.includes('dbus/'))
+        .slice(-20)
+        .join('\n');
+    return tail ? `${message}\n${tail}` : message;
+}
+
+async function waitForDevtoolsPort(profile, chrome, stderrPath) {
     const file = path.join(profile, 'DevToolsActivePort');
     const started = Date.now();
     for (;;) {
@@ -221,8 +241,18 @@ async function waitForDevtoolsPort(profile) {
         } catch {
             // Chrome is still starting.
         }
+        if (chrome.exitCode !== null || chrome.signalCode) {
+            throw new Error(
+                await chromeStartupError(
+                    stderrPath,
+                    `Chrome exited before opening a DevTools port (${chrome.exitCode ?? chrome.signalCode}).`
+                )
+            );
+        }
         if (Date.now() - started > 10_000) {
-            throw new Error('Chrome did not open a DevTools port.');
+            throw new Error(
+                await chromeStartupError(stderrPath, 'Chrome did not open a DevTools port.')
+            );
         }
         await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -272,6 +302,8 @@ async function main() {
     const site = await startStaticServer(blocks);
     const profile = await mkdtemp(path.join(tmpdir(), 'csp-smoke-'));
     const chromePath = await findChrome();
+    const stderrPath = path.join(profile, 'chrome-stderr.log');
+    const stderrHandle = await open(stderrPath, 'w');
     const chrome = spawn(
         chromePath,
         [
@@ -283,8 +315,9 @@ async function main() {
             `--user-data-dir=${profile}`,
             'about:blank',
         ],
-        { stdio: 'ignore' }
+        { stdio: ['ignore', 'ignore', stderrHandle.fd] }
     );
+    await stderrHandle.close();
 
     let cdp;
     try {
@@ -295,7 +328,7 @@ async function main() {
             throw new Error('The preview response is not enforcing Content-Security-Policy.');
         }
 
-        const port = await waitForDevtoolsPort(profile);
+        const port = await waitForDevtoolsPort(profile, chrome, stderrPath);
         cdp = await connectPage(port);
         const violations = [];
 
