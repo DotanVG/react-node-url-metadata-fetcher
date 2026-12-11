@@ -375,7 +375,7 @@ The same trusted-boundary/client-header/normalized-key pattern applies to **word
 
 See the [Express proxy guide](https://expressjs.com/en/guide/behind-proxies/) for numeric trust assumptions and [express-rate-limit's helper documentation](https://express-rate-limit.mintlify.app/reference/helpers) for IPv6 and mapped-address normalization. `test:runtime` retains its existing local-server/public-upstream smoke semantics; the new proxy regressions use local supertest requests only.
 
-**Frontend to Netlify.** The Netlify site builds from `Frontend` with `npm run build` and publishes `Frontend/dist`. The repo has no `netlify.toml` and no `_redirects` file. Vite copies `Frontend/public` into the publish directory. `Frontend/public/404.html` is a real not-found page, so an unknown path is a 404. The app is a single page with no client-side router, and it does not rewrite every path to `index.html`. `Frontend/public/_headers` is what Netlify reads for the report-only Content-Security-Policy, the other security headers, and cache rules. Set `VITE_API_URL` in the Netlify environment.
+**Frontend to Netlify.** The Netlify site builds from `Frontend` with `npm run build` and publishes `Frontend/dist`. The repo has no `netlify.toml` and no `_redirects` file. Vite copies `Frontend/public` into the publish directory. `Frontend/public/404.html` is a real not-found page, so an unknown path is a 404. The app is a single page with no client-side router, and it does not rewrite every path to `index.html`. `Frontend/public/_headers` is what Netlify reads for the enforcing Content-Security-Policy, the other security headers, and cache rules. Set `VITE_API_URL` in the Netlify environment.
 
 Free-tier instances sleep after inactivity, which is why the app pings `/health` on load and tells the user what is happening instead of appearing broken.
 
@@ -388,7 +388,11 @@ Backend/
     app.js                  Express app, routes, middleware, error handling
     config.js               every tunable, read from the environment
     urlSafety.js            URL parsing + SSRF guard
-    fetchPage.js            safe fetch: redirects, timeout, size cap, charset
+    publicFetch.js          shared SSRF-safe redirects, cancellation and body cleanup
+    fetchPage.js            HTML content validation, size cap and charset decoding
+    checkImage.js           bounded preview-image probe
+    imageSize.js            PNG/GIF/JPEG/WebP header decoding
+    metadataModel.js        metadata provenance and preview-image weight policy
     extractMetadata.js      OG → Twitter → JSON-LD → HTML extraction, with provenance
     auditMetadata.js        grades which tags a page publishes, infers or omits
     metadataService.js      bounded-concurrency batch runner
@@ -399,8 +403,8 @@ Frontend/
   src/
     App.jsx                 composition and state
     components/             presentational components, incl. the audit panel
-    hooks/                  useBackendStatus (wake-up), useTheme, usePersistentUrls
-    lib/                    api client, URL parsing, JSON/CSV export
+    hooks/                  backend wake-up, metadata request lifecycle, theme, URL persistence
+    lib/                    api client, backend status vocabulary, URL parsing/limit, JSON/CSV export
     tests/                  Vitest suites
 ```
 

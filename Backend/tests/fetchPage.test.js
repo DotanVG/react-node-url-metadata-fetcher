@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import { jest } from '@jest/globals';
 
 import { ERROR_CODES } from '../src/errors.js';
-import { fetchPublic } from '../src/fetchPage.js';
+import { fetchPublic } from '../src/publicFetch.js';
 
 describe('fetchPublic DNS pinning', () => {
     let lookup;

@@ -130,16 +130,34 @@ export function createApp() {
 
     // Express 5 forwards rejected async handlers to errorHandler.
     // Client first: rejected requests must not consume other clients' edge quota.
-    app.post('/fetch-metadata', limiter, edgeLimiter, validateUrls, async (req, res) => {
-        const results = await fetchMetadataForUrls(req.validUrls);
-        res.json({
-            results,
-            summary: {
-                requested: results.length,
-                succeeded: results.filter((result) => result.ok).length,
-                failed: results.filter((result) => !result.ok).length,
-            },
-        });
+    // `close` also fires after a normal response, so only abort when the
+    // client left before we finished writing.
+    app.post('/fetch-metadata', limiter, edgeLimiter, validateUrls, async (req, res, next) => {
+        const controller = new AbortController();
+        const onClose = () => {
+            if (!res.writableEnded) controller.abort();
+        };
+        res.on('close', onClose);
+
+        try {
+            const results = await fetchMetadataForUrls(req.validUrls, {
+                signal: controller.signal,
+            });
+            if (controller.signal.aborted || res.writableEnded || res.destroyed) return;
+            res.json({
+                results,
+                summary: {
+                    requested: results.length,
+                    succeeded: results.filter((result) => result.ok).length,
+                    failed: results.filter((result) => !result.ok).length,
+                },
+            });
+        } catch (error) {
+            if (controller.signal.aborted || res.writableEnded || res.destroyed) return;
+            next(error);
+        } finally {
+            res.off('close', onClose);
+        }
     });
 
     app.use((req, res) => {
