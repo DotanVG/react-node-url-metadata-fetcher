@@ -45,5 +45,14 @@
       "**/tests/**/*.test.js",
       "**/server.test.js"
     ]
+  },
+  "overrides": {
+    "cheerio": {
+      "css-what": "8.1.0"
+    },
+    "glob": "14.0.6",
+    "test-exclude": {
+      "minimatch": "11.0.12"
+    }
   }
 }
