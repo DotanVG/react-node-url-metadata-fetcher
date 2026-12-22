@@ -1,5 +1,11 @@
 # 🌐 URL Metadata Fetcher
 
+<!-- deployment-links:begin -->
+[![Open Production](https://img.shields.io/badge/Production-111827?style=for-the-badge&logo=netlify)](https://react-node-url-mdata-fetch-dotanv.netlify.app/)
+
+No dedicated staging URL is currently documented.
+<!-- deployment-links:end -->
+
 **Inspect, preview and audit the metadata behind any public URL.** Fetch one page or a batch of twenty, compare the tags each page publishes, inspect full-size preview images and export clean JSON or CSV.
 
 [![CI](https://github.com/DotanVG/react-node-url-metadata-fetcher/actions/workflows/ci.yml/badge.svg)](https://github.com/DotanVG/react-node-url-metadata-fetcher/actions/workflows/ci.yml)
