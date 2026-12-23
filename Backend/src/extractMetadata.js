@@ -1,8 +1,15 @@
 import * as cheerio from 'cheerio';
 
+import { ERROR_CODES, MetadataError } from './errors.js';
 import { SOURCES } from './metadataModel.js';
 
 const MAX_TEXT_LENGTH = 1000;
+
+// Every selector walks the whole tree, and its cost grows with the square of the
+// nesting (GHSA-qx47-vpjg-465w and others, with no fix cheerio can use yet). A
+// 200 KB page of nested tags blocked the event loop for 18 seconds. Chrome's own
+// parser stops nesting at 512, so a real page never gets near this.
+const MAX_DOM_DEPTH = 512;
 
 /**
  * Pulls the useful bits out of a page's HTML.
@@ -17,6 +24,7 @@ const MAX_TEXT_LENGTH = 1000;
  */
 export function extractMetadata(html, baseUrl) {
     const $ = cheerio.load(html);
+    assertSaneDepth($.root()[0]);
     const { merged: jsonLd, types: jsonLdTypes, errors: jsonLdErrors } = readJsonLd($);
 
     const meta = (selector, attribute = 'content') =>
@@ -136,6 +144,31 @@ const isEmpty = (value) => (Array.isArray(value) ? value.length === 0 : !value);
 function clean(value) {
     if (typeof value !== 'string') return '';
     return value.replace(/\s+/g, ' ').trim();
+}
+
+/** Iterative on purpose: recursion would overflow on the pages this rejects. */
+function assertSaneDepth(root) {
+    let node = root;
+    let depth = 0;
+    while (node) {
+        const child = node.children?.[0];
+        if (child) {
+            depth += 1;
+            if (depth > MAX_DOM_DEPTH) {
+                throw new MetadataError(
+                    ERROR_CODES.PAGE_TOO_DEEP,
+                    'This page nests its HTML too deeply to read safely, so we skipped it.'
+                );
+            }
+            node = child;
+            continue;
+        }
+        while (node && node !== root && !node.next) {
+            node = node.parent;
+            depth -= 1;
+        }
+        node = !node || node === root ? null : node.next;
+    }
 }
 
 function truncate(value, max = MAX_TEXT_LENGTH) {

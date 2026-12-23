@@ -315,6 +315,7 @@ Every failure carries a stable `code` and a message written for a person, not a 
 | `HTTP_ERROR` | Non-2xx response (carries `status`) |
 | `UNSUPPORTED_CONTENT_TYPE` | Not a web page, such as an image, PDF or binary file |
 | `RESPONSE_TOO_LARGE` | Body exceeded `MAX_HTML_BYTES` |
+| `PAGE_TOO_DEEP` | HTML nested more than 512 levels deep |
 | `NETWORK_ERROR` | Connection reset, TLS failure, and similar |
 
 ## Testing
