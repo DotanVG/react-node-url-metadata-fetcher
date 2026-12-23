@@ -3,6 +3,21 @@ import { extractMetadata } from '../src/extractMetadata.js';
 const BASE = 'https://example.com/articles/one';
 
 describe('extractMetadata', () => {
+    it('refuses absurdly nested pages quickly instead of blocking the server', () => {
+        const nested = `<title>t</title>${'<div>'.repeat(400_000)}x`;
+        const startedAt = Date.now();
+        expect(() => extractMetadata(nested, BASE)).toThrow(
+            expect.objectContaining({ code: 'PAGE_TOO_DEEP' })
+        );
+        // Without the guard this input runs for many minutes.
+        expect(Date.now() - startedAt).toBeLessThan(10_000);
+    });
+
+    it('still reads a page nested as deeply as a browser allows', () => {
+        const deep = `<title>Deep</title>${'<div>'.repeat(400)}x${'</div>'.repeat(400)}<p>after</p>`;
+        expect(extractMetadata(deep, BASE).title).toBe('Deep');
+    });
+
     it('prefers Open Graph over the plain <title> and description', () => {
         const result = extractMetadata(
             `<html><head>
