@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import { parse } from 'parse5';
 
 import { SOURCES } from './metadataModel.js';
 
@@ -16,73 +16,75 @@ const MAX_TEXT_LENGTH = 1000;
  * metadata themselves.
  */
 export function extractMetadata(html, baseUrl) {
-    const $ = cheerio.load(html);
-    const { merged: jsonLd, types: jsonLdTypes, errors: jsonLdErrors } = readJsonLd($);
+    const elements = indexElements(parse(html));
+    const first = (tag, attribute, value) => elements.get(tag)?.find((element) =>
+        !attribute || matchesAttribute(element, attribute, value));
+    const { merged: jsonLd, types: jsonLdTypes, errors: jsonLdErrors } = readJsonLd(elements.get('script') ?? []);
 
-    const meta = (selector, attribute = 'content') =>
-        clean($(selector).first().attr(attribute));
+    const meta = (tag, key, value, attribute = 'content') =>
+        clean(getAttribute(first(tag, key, value), attribute));
 
     const title = pick(
-        [meta('meta[property="og:title"]'), SOURCES.OG],
-        [meta('meta[name="og:title"]'), SOURCES.OG],
-        [meta('meta[name="twitter:title"]'), SOURCES.TWITTER],
+        [meta('meta', 'property', 'og:title'), SOURCES.OG],
+        [meta('meta', 'name', 'og:title'), SOURCES.OG],
+        [meta('meta', 'name', 'twitter:title'), SOURCES.TWITTER],
         [clean(jsonLd.headline || jsonLd.name), SOURCES.JSON_LD],
-        [clean($('title').first().text()), SOURCES.HTML],
-        [clean($('h1').first().text()), SOURCES.HTML]
+        [clean(textContent(first('title'))), SOURCES.HTML],
+        [clean(textContent(first('h1'))), SOURCES.HTML]
     );
 
     const description = pick(
-        [meta('meta[property="og:description"]'), SOURCES.OG],
-        [meta('meta[name="og:description"]'), SOURCES.OG],
-        [meta('meta[name="twitter:description"]'), SOURCES.TWITTER],
-        [meta('meta[name="description"]'), SOURCES.HTML],
+        [meta('meta', 'property', 'og:description'), SOURCES.OG],
+        [meta('meta', 'name', 'og:description'), SOURCES.OG],
+        [meta('meta', 'name', 'twitter:description'), SOURCES.TWITTER],
+        [meta('meta', 'name', 'description'), SOURCES.HTML],
         [clean(jsonLd.description), SOURCES.JSON_LD]
     );
 
     const image = pick(
-        [meta('meta[property="og:image:secure_url"]'), SOURCES.OG],
-        [meta('meta[property="og:image:url"]'), SOURCES.OG],
-        [meta('meta[property="og:image"]'), SOURCES.OG],
-        [meta('meta[name="og:image"]'), SOURCES.OG],
-        [meta('meta[name="twitter:image"]'), SOURCES.TWITTER],
-        [meta('meta[name="twitter:image:src"]'), SOURCES.TWITTER],
-        [meta('link[rel="image_src"]', 'href'), SOURCES.HTML],
+        [meta('meta', 'property', 'og:image:secure_url'), SOURCES.OG],
+        [meta('meta', 'property', 'og:image:url'), SOURCES.OG],
+        [meta('meta', 'property', 'og:image'), SOURCES.OG],
+        [meta('meta', 'name', 'og:image'), SOURCES.OG],
+        [meta('meta', 'name', 'twitter:image'), SOURCES.TWITTER],
+        [meta('meta', 'name', 'twitter:image:src'), SOURCES.TWITTER],
+        [meta('link', 'rel', 'image_src', 'href'), SOURCES.HTML],
         [clean(firstJsonLdImage(jsonLd)), SOURCES.JSON_LD]
     );
 
     const imageAlt = pick(
-        [meta('meta[property="og:image:alt"]'), SOURCES.OG],
-        [meta('meta[name="twitter:image:alt"]'), SOURCES.TWITTER]
+        [meta('meta', 'property', 'og:image:alt'), SOURCES.OG],
+        [meta('meta', 'name', 'twitter:image:alt'), SOURCES.TWITTER]
     );
 
     // The hostname is a fallback, not something the page published. Hence
     // `derived`, so an audit never credits the page for it.
     const siteName = pick(
-        [meta('meta[property="og:site_name"]'), SOURCES.OG],
-        [meta('meta[name="application-name"]'), SOURCES.HTML],
+        [meta('meta', 'property', 'og:site_name'), SOURCES.OG],
+        [meta('meta', 'name', 'application-name'), SOURCES.HTML],
         [hostnameOf(baseUrl), SOURCES.DERIVED]
     );
 
     const author = pick(
-        [meta('meta[name="author"]'), SOURCES.HTML],
-        [meta('meta[property="article:author"]'), SOURCES.OG],
+        [meta('meta', 'name', 'author'), SOURCES.HTML],
+        [meta('meta', 'property', 'article:author'), SOURCES.OG],
         [clean(authorFromJsonLd(jsonLd)), SOURCES.JSON_LD]
     );
 
     const publishedAt = pick(
-        [meta('meta[property="article:published_time"]'), SOURCES.OG],
+        [meta('meta', 'property', 'article:published_time'), SOURCES.OG],
         [clean(jsonLd.datePublished), SOURCES.JSON_LD]
     );
 
     // <html lang> is the document language, not og:locale; crawlers do not
     // read one as the other.
-    const locale = pick([meta('meta[property="og:locale"]'), SOURCES.OG]);
+    const locale = pick([meta('meta', 'property', 'og:locale'), SOURCES.OG]);
 
-    const type = pick([meta('meta[property="og:type"]'), SOURCES.OG]);
-    const themeColor = pick([meta('meta[name="theme-color"]'), SOURCES.HTML]);
-    const canonical = pick([meta('link[rel="canonical"]', 'href'), SOURCES.HTML]);
-    const favicon = findFavicon($, baseUrl);
-    const keywords = pick([meta('meta[name="keywords"]'), SOURCES.HTML]);
+    const type = pick([meta('meta', 'property', 'og:type'), SOURCES.OG]);
+    const themeColor = pick([meta('meta', 'name', 'theme-color'), SOURCES.HTML]);
+    const canonical = pick([meta('link', 'rel', 'canonical', 'href'), SOURCES.HTML]);
+    const favicon = findFavicon(first, baseUrl);
+    const keywords = pick([meta('meta', 'name', 'keywords'), SOURCES.HTML]);
 
     const fields = {
         title: withValue(title, truncate(title.value)),
@@ -107,9 +109,9 @@ export function extractMetadata(html, baseUrl) {
         sources[key] = isEmpty(field.value) ? null : field.source;
     }
 
-    const robots = $('meta[name="robots" i], meta[name="googlebot" i]')
-        .map((_, element) => clean($(element).attr('content')))
-        .get()
+    const robots = (elements.get('meta') ?? [])
+        .filter((element) => /^(robots|googlebot)$/i.test(getAttribute(element, 'name') ?? ''))
+        .map((element) => clean(getAttribute(element, 'content')))
         .filter(Boolean)
         .join(', ');
 
@@ -120,6 +122,48 @@ export function extractMetadata(html, baseUrl) {
     };
 
     return { ...metadata, sources, signals };
+}
+
+const METADATA_TAGS = new Set(['meta', 'link', 'title', 'h1', 'script']);
+
+function* walk(root) {
+    if (!root) return;
+    const pending = [root];
+    while (pending.length) {
+        const node = pending.pop();
+        yield node;
+        // Cheerio walked HTML template contents through its tree adapter too.
+        const children = (node.content ?? node).childNodes ?? [];
+        for (let index = children.length - 1; index >= 0; index--) {
+            pending.push(children[index]);
+        }
+    }
+}
+
+function indexElements(document) {
+    const elements = new Map();
+    for (const node of walk(document)) {
+        if (!METADATA_TAGS.has(node.tagName)) continue;
+        if (!elements.has(node.tagName)) elements.set(node.tagName, []);
+        elements.get(node.tagName).push(node);
+    }
+    return elements;
+}
+
+const getAttribute = (element, name) => element?.attrs?.find((attribute) => attribute.name === name && !attribute.prefix)?.value;
+
+function matchesAttribute(element, name, value) {
+    const actual = getAttribute(element, name);
+    // HTML's rel and type attribute matching is ASCII case-insensitive.
+    return name === 'rel' || name === 'type' ? actual?.toLowerCase() === value : actual === value;
+}
+
+function textContent(element) {
+    const segments = [];
+    for (const node of walk(element)) {
+        if (node.nodeName === '#text') segments.push(node.value);
+    }
+    return segments.join('');
 }
 
 function pick(...candidates) {
@@ -165,19 +209,19 @@ function hostnameOf(baseUrl) {
     }
 }
 
-function findFavicon($, baseUrl) {
+function findFavicon(first, baseUrl) {
     const candidates = [
         // What the page declares as its icon wins; apple-touch-icon is a
         // home-screen asset and only a fallback.
-        'link[rel="icon"]',
-        'link[rel="shortcut icon"]',
-        'link[rel="alternate icon"]',
-        'link[rel="apple-touch-icon"]',
-        'link[rel="mask-icon"]',
+        'icon',
+        'shortcut icon',
+        'alternate icon',
+        'apple-touch-icon',
+        'mask-icon',
     ];
 
-    for (const selector of candidates) {
-        const href = clean($(selector).first().attr('href'));
+    for (const rel of candidates) {
+        const href = clean(getAttribute(first('link', 'rel', rel), 'href'));
         if (href && absolute(href, baseUrl)) {
             return { value: href, source: SOURCES.HTML };
         }
@@ -197,14 +241,15 @@ function splitKeywords(value) {
         .slice(0, 15);
 }
 
-function readJsonLd($) {
+function readJsonLd(scripts) {
     const merged = {};
     const types = new Set();
     const errors = [];
 
-    $('script[type="application/ld+json"]').each((_, element) => {
-        const raw = $(element).contents().text();
-        if (!raw?.trim()) return;
+    for (const element of scripts) {
+        if (!matchesAttribute(element, 'type', 'application/ld+json')) continue;
+        const raw = textContent(element);
+        if (!raw.trim()) continue;
 
         let parsed;
         try {
@@ -213,7 +258,7 @@ function readJsonLd($) {
             // Common, and invisible to the author, so report it rather than
             // silently skipping the block.
             errors.push(error.message);
-            return;
+            continue;
         }
 
         const entries = []
@@ -231,7 +276,7 @@ function readJsonLd($) {
                 }
             }
         }
-    });
+    }
 
     return { merged, types: [...types], errors };
 }
