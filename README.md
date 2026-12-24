@@ -71,14 +71,14 @@ The full image preview opens only after a click, keyboard activation or tap. Clo
 │    load via /health│        GET /health                 │  • per-hop redirect  │
 │  • text rendered   │ ─────────────────────────────────▶ │    revalidation      │
 │  • JSON/CSV export │                                    │  • timeout + size cap│
-└────────────────────┘                                    │  • cheerio parsing   │
+└────────────────────┘                                    │  • parse5 parsing    │
                                                           └──────────┬───────────┘
                                                                      │ HTTPS
                                                                      ▼
                                                               the public web
 ```
 
-**Backend:** Node.js 24 LTS+, Express 4, Cheerio. No database; every request is stateless.
+**Backend:** Node.js 24 LTS+, Express 5, parse5. No database; every request is stateless.
 
 **Frontend:** React 18, Vite 6, Tailwind CSS 3. Uses the platform `fetch`, so there is no HTTP client dependency.
 
@@ -288,7 +288,7 @@ curl -X POST https://react-node-url-metadata-fetcher.onrender.com/fetch-metadata
 
 ## Auditing a single-page app
 
-`fetchPage` downloads the document the server returns for that URL. `extractMetadata` parses it with Cheerio. Nothing in the pipeline runs JavaScript, so tags a framework writes into `<head>` after load are absent from the result. A social crawler is in the same position: it sees the shell, not the rendered app.
+`fetchPage` downloads the document the server returns for that URL. `extractMetadata` parses it with parse5. Nothing in the pipeline runs JavaScript, so tags a framework writes into `<head>` after load are absent from the result. A social crawler is in the same position: it sees the shell, not the rendered app.
 
 A catch-all route that serves one `index.html` for every path therefore returns the same title, the same empty description and image, and the same audit for every URL on the site. Each URL is fetched on its own. `fetchMetadataForUrls` keeps no result cache, so identical cards are the shell the origin sent.
 
