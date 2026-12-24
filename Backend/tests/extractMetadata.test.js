@@ -3,6 +3,35 @@ import { extractMetadata } from '../src/extractMetadata.js';
 const BASE = 'https://example.com/articles/one';
 
 describe('extractMetadata', () => {
+    it('keeps the first matching tag, decodes entities, and retains robots document order', () => {
+        const result = extractMetadata(
+            '<META property="og:title" content="First &amp; best">' +
+                '<meta property="og:title" content="Second">' +
+                '<meta name="GOOGLEBOT" content="noindex"><meta name="Robots" content="nofollow">' +
+                '<LINK rel="canonical" href="../canonical"><link rel="icon" href="/icon.svg">',
+            BASE
+        );
+        expect(result.title).toBe('First & best');
+        expect(result.signals.robots).toBe('noindex, nofollow');
+        expect(result.canonicalUrl).toBe('https://example.com/canonical');
+        expect(result.favicon).toBe('https://example.com/icon.svg');
+    });
+
+    it('collects nested heading text and preserves raw JSON-LD strings', () => {
+        expect(extractMetadata('<h1>One <strong>bold</strong> &amp; two</h1>', BASE).title)
+            .toBe('One bold & two');
+        const result = extractMetadata('<script type="application/ld+json">' +
+            '{"@type":"Article","headline":"News &amp; notes"}</script>', BASE);
+        expect(result.title).toBe('News &amp; notes');
+        expect(result.signals.jsonLd.types).toEqual(['Article']);
+    });
+
+    it('retains metadata traversal through HTML templates', () => {
+        const result = extractMetadata('<template><meta property="og:title" content="Template title"></template>' +
+            '<title>Document title</title>', BASE);
+        expect(result.title).toBe('Template title');
+    });
+
     it('prefers Open Graph over the plain <title> and description', () => {
         const result = extractMetadata(
             `<html><head>
